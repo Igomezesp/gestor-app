@@ -146,6 +146,11 @@
       if (d.traspaso_en_curso) return { texto: `Hay un traspaso en curso desde el ${fecha(d.traspaso_en_curso.fecha)}:\n` + d.traspaso_en_curso.ops.map((o) => `· ${o.eur > 0 ? "Comprar" : "Vender"} ${o.nombre}: ${eur(Math.abs(o.eur))}`).join("\n"), fuente: "Datos de la app" };
       return { texto: d.avisos.length ? "Avisos de hoy:\n· " + d.avisos.join("\n· ") : "No hay nada que hacer hoy: la cartera está dentro de las bandas.", fuente: "Datos de la app" };
     }
+    // estrategia según el perfil
+    if (/estrategia|perfil|cuanto riesgo|por que (tanto|tan poco)/.test(q) && d) {
+      if (!d.estrategia) return { texto: "Aún no has guardado tu perfil: el gestor usa la configuración inicial (30 % de renta variable). Puedes definirlo en Mi estrategia.", fuente: "Datos de la app" };
+      return { texto: `Tu estrategia: ${pct(d.estrategia.peso_RV_base)} de renta variable base (el gestor puede moverla entre ${pct(d.estrategia.limites_RV[0])} y ${pct(d.estrategia.limites_RV[1])}).\n· ` + d.estrategia.razones.join("\n· "), fuente: "Mi estrategia (calculada por el gestor)" };
+    }
     // objetivo y aprendizaje
     if (/objetivo|cuanta renta variable|peso (de|en) (la )?renta variable|por que (un |el )?30/.test(q) && d) {
       const doc = buscar(ctx, "por que 30 renta variable caida maxima monte carlo merton");
