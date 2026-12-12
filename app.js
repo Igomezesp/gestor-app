@@ -126,14 +126,11 @@ function bloqueCuentas() {
   if (!cuentas) return "";
   const total = datos.total + saldoCorriente() + saldoRiesgo0();
   const r0 = cuentas.obj.cuentas.find((c) => c.id === "riesgo0") || {};
-  const invertido = datos.total + saldoRiesgo0();
-  const pctR0 = invertido ? saldoRiesgo0() / invertido : 0;
-  const obj = typeof r0.objetivo_pct === "number" ? r0.objetivo_pct : null;
-  let linObj = `<span class="suave">${pct(pctR0)} del dinero invertido (fondos + riesgo 0)${obj === null ? " · sin objetivo" : ""}</span>`;
-  if (obj !== null) {
-    // importe que debería tener la cuenta para que pese obj sobre (fondos + riesgo 0), sin tocar los fondos: x = obj·F / (1 − obj)
-    const deseado = obj >= 1 ? Infinity : (obj * datos.total) / (1 - obj), dif = deseado - saldoRiesgo0();
-    linObj = `<span class="suave">${pct(pctR0)} del dinero invertido · objetivo ${pct(obj)} · ${Math.abs(dif) < 1 ? "en objetivo" : dif > 0 ? `faltan ${eur(dif)}` : `sobran ${eur(-dif)}`}</span>`;
+  const tae = typeof r0.tae === "number" ? r0.tae : null;
+  let linObj = `<span class="suave">${tae === null ? "Sin interés indicado" : `Interés ${pct(tae, 2)} TAE`}</span>`;
+  if (tae !== null && saldoRiesgo0() > 0) {
+    const anual = saldoRiesgo0() * tae;
+    linObj = `<span class="suave">Interés ${pct(tae, 2)} TAE · unos ${eur(anual)} al año (${eur(anual / 12)} al mes) brutos; con la retención del 19 %, unos ${eur(anual * 0.81)} netos al año.</span>`;
   }
   const ed = filtro.editCuenta;
   return `<section class="tarjeta"><div class="cabecera"><h2>Otras cuentas</h2><span class="suave">Patrimonio total ${eur(total)}</span></div>
@@ -143,9 +140,9 @@ function bloqueCuentas() {
     <div class="cuenta"><div><b style="font-size:14px">Renta fija · riesgo 0</b><div class="suave">Cuenta remunerada o depósito</div></div><b>${eur(saldoRiesgo0())}</b></div>
     ${linObj}
     ${ed === "riesgo0" ? `<div class="fila"><div><label for="r0">Saldo (€)</label><input class="campo" type="number" id="r0" inputmode="decimal" step="0.01" value="${saldoRiesgo0()}"></div>
-        <div><label for="r0p">Objetivo (% del invertido)</label><input class="campo" type="number" id="r0p" inputmode="decimal" step="0.5" min="0" max="95" value="${obj === null ? "" : Math.round(obj * 1000) / 10}" placeholder="Sin objetivo"></div></div>
+        <div><label for="r0p">Interés (TAE %)</label><input class="campo" type="number" id="r0p" inputmode="decimal" step="0.01" min="0" max="20" value="${tae === null ? "" : Math.round(tae * 10000) / 100}" placeholder="Ej.: 2,5"></div></div></div>
         <div class="botones"><button class="boton" id="r0ok">Guardar</button><button class="boton sec" data-cancela>Cancelar</button></div>`
-      : `<button class="enlace" data-edcuenta="riesgo0">Editar saldo y porcentaje de riesgo 0</button>`}</section>`;
+      : `<button class="enlace" data-edcuenta="riesgo0">Editar saldo e interés de riesgo 0</button>`}</section>`;
 }
 function vCartera() {
   const d = datos, res = d.total - d.aportado;
@@ -385,10 +382,10 @@ function enganchar(ruta) {
     const r0 = $("r0ok"); if (r0) r0.addEventListener("click", async () => {
       const v = parseFloat($("r0").value), ptxt = $("r0p").value.trim(), pv = ptxt === "" ? null : parseFloat(ptxt) / 100;
       if (isNaN(v) || v < 0) return toast("Escribe un saldo válido");
-      if (pv !== null && (isNaN(pv) || pv < 0 || pv >= 0.96)) return toast("El porcentaje debe estar entre 0 y 95");
+      if (pv !== null && (isNaN(pv) || pv < 0 || pv > 0.2)) return toast("El interés debe estar entre 0 y 20 %");
       r0.disabled = true;
       try { await modificar("cuentas", (o) => { const c = o.cuentas.find((x) => x.id === "riesgo0");
-          c.saldo = Math.round(v * 100) / 100; if (pv === null) delete c.objetivo_pct; else c.objetivo_pct = Math.round(pv * 10000) / 10000; }, "editar riesgo 0");
+          c.saldo = Math.round(v * 100) / 100; delete c.objetivo_pct; if (pv === null) delete c.tae; else c.tae = Math.round(pv * 100000) / 100000; }, "editar riesgo 0");
         filtro.editCuenta = null; toast("Guardado"); pintar("cartera"); }
       catch (e) { toast("No se pudo guardar: " + e.message); r0.disabled = false; }
     });

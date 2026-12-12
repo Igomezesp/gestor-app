@@ -104,7 +104,8 @@
     if (def) return def;
     const d = ctx.datos, g = ctx.gastos || { movimientos: [], etiquetas: [] };
     const saldoCorriente = ctx.saldoCorriente ? ctx.saldoCorriente() : 0;
-    const riesgo0 = (ctx.cuentas?.cuentas || []).find((c) => c.id === "riesgo0")?.saldo || 0;
+    const r0c = (ctx.cuentas?.cuentas || []).find((c) => c.id === "riesgo0") || {};
+    const riesgo0 = r0c.saldo || 0;
 
     // gastos por etiqueta
     if (/(en que|donde).*(gasto|gaste|gastado)|por etiqueta|reparto de (los )?gastos/.test(q)) {
@@ -130,10 +131,15 @@
       const movs = ordenar(g.movimientos);
       return movs.length ? { texto: "Últimos movimientos:\n" + listaMovs(movs, 8), fuente: "Registro de gastos" } : { texto: "Aún no hay movimientos registrados en la cuenta corriente." };
     }
+    if (/interes|tae|remunera/.test(q) && !/que es/.test(q)) {
+      return typeof r0c.tae === "number"
+        ? { texto: `La cuenta de renta fija · riesgo 0 tiene ${eur(riesgo0)} al ${pct(r0c.tae)} TAE: unos ${eur(riesgo0 * r0c.tae)} brutos al año (${eur(riesgo0 * r0c.tae / 12)} al mes), unos ${eur(riesgo0 * r0c.tae * 0.81)} netos tras la retención del 19 %.`, fuente: "Datos de la app" }
+        : { texto: "Aún no has indicado el interés de la cuenta de renta fija · riesgo 0. Puedes ponerlo en Cartera › Otras cuentas." };
+    }
     // saldos
     if (/saldo|patrimonio|cuanto tengo|cuanto dinero|valor (de la|total)|total invertido|cuenta corriente|riesgo 0|riesgo cero/.test(q) && d) {
       const total = d.total + saldoCorriente + riesgo0;
-      return { texto: `Patrimonio total: ${eur(total)}.\n· Cartera de fondos: ${eur(d.total)} (aportado ${eur(d.aportado)}, resultado ${eur(d.total - d.aportado)})${d.modo === "simulacion" ? " · en simulación" : ""}\n· Cuenta corriente: ${eur(saldoCorriente)}\n· Renta fija · riesgo 0: ${eur(riesgo0)}\nDatos del ${fecha(d.fecha)}.`, fuente: "Datos de la app" };
+      return { texto: `Patrimonio total: ${eur(total)}.\n· Cartera de fondos: ${eur(d.total)} (aportado ${eur(d.aportado)}, resultado ${eur(d.total - d.aportado)})${d.modo === "simulacion" ? " · en simulación" : ""}\n· Cuenta corriente: ${eur(saldoCorriente)}\n· Renta fija · riesgo 0: ${eur(riesgo0)}${typeof r0c.tae === "number" ? ` al ${pct(r0c.tae)} TAE (unos ${eur(riesgo0 * r0c.tae)} brutos al año)` : ""}\nDatos del ${fecha(d.fecha)}.`, fuente: "Datos de la app" };
     }
     // avisos y traspasos
     if (/aviso|rebalance|traspaso|tengo que (hacer|mover)|hay que mover/.test(q) && d) {
