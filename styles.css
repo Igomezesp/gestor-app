@@ -121,3 +121,5 @@ select, input[type=number].campo, input[type=search], input[type=date].campo { m
 .entrada { position: sticky; bottom: calc(80px + env(safe-area-inset-bottom)); display: flex; gap: 8px; background: var(--fondo); padding: 8px 0; }
 .entrada input { flex: 1; min-height: 50px; border: 1px solid var(--gris); border-radius: 14px; padding: 0 14px; font: 15px Inter, sans-serif; }
 @media (min-width: 900px) { .entrada { bottom: 0; } }
+.cuenta a { display: block; }
+.fila > div { display: flex; flex-direction: column; gap: 4px; }

@@ -125,20 +125,40 @@ function cabecera(titulo, sub) {
 function bloqueCuentas() {
   if (!cuentas) return "";
   const total = datos.total + saldoCorriente() + saldoRiesgo0();
-  const editar = filtro.editandoRiesgo0;
+  const r0 = cuentas.obj.cuentas.find((c) => c.id === "riesgo0") || {};
+  const invertido = datos.total + saldoRiesgo0();
+  const pctR0 = invertido ? saldoRiesgo0() / invertido : 0;
+  const obj = typeof r0.objetivo_pct === "number" ? r0.objetivo_pct : null;
+  let linObj = `<span class="suave">${pct(pctR0)} del dinero invertido (fondos + riesgo 0)${obj === null ? " · sin objetivo" : ""}</span>`;
+  if (obj !== null) {
+    // importe que debería tener la cuenta para que pese obj sobre (fondos + riesgo 0), sin tocar los fondos: x = obj·F / (1 − obj)
+    const deseado = obj >= 1 ? Infinity : (obj * datos.total) / (1 - obj), dif = deseado - saldoRiesgo0();
+    linObj = `<span class="suave">${pct(pctR0)} del dinero invertido · objetivo ${pct(obj)} · ${Math.abs(dif) < 1 ? "en objetivo" : dif > 0 ? `faltan ${eur(dif)}` : `sobran ${eur(-dif)}`}</span>`;
+  }
+  const ed = filtro.editCuenta;
   return `<section class="tarjeta"><div class="cabecera"><h2>Otras cuentas</h2><span class="suave">Patrimonio total ${eur(total)}</span></div>
-    <a href="#gastos" class="cuenta"><div><b style="font-size:14px">Cuenta corriente (tarjeta)</b><div class="suave">Ver gastos y movimientos</div></div><b>${eur(saldoCorriente())}</b></a>
+    <div class="cuenta"><a href="#gastos"><b style="font-size:14px">Cuenta corriente (tarjeta)</b><div class="suave">Ver gastos y movimientos</div></a><b>${eur(saldoCorriente())}</b></div>
+    ${ed === "corriente" ? `<div class="fila"><input class="campo" type="number" id="ccval" inputmode="decimal" step="0.01" value="${saldoCorriente().toFixed(2)}" aria-label="Saldo de la cuenta corriente"><button class="boton" id="ccok" style="flex:0 0 auto">Guardar</button><button class="boton sec" data-cancela style="flex:0 0 auto">Cancelar</button></div><span class="suave">Corrige el saldo sin crear movimientos.</span>`
+      : `<button class="enlace" data-edcuenta="corriente">Editar saldo de la cuenta corriente</button>`}
     <div class="cuenta"><div><b style="font-size:14px">Renta fija · riesgo 0</b><div class="suave">Cuenta remunerada o depósito</div></div><b>${eur(saldoRiesgo0())}</b></div>
-    ${editar ? `<div class="fila"><input class="campo" type="number" id="r0" inputmode="decimal" step="0.01" value="${saldoRiesgo0()}" aria-label="Nuevo saldo de la cuenta de riesgo 0"><button class="boton" id="r0ok">Guardar</button></div>`
-             : `<button class="enlace" id="r0edit">Actualizar saldo de riesgo 0</button>`}</section>`;
+    ${linObj}
+    ${ed === "riesgo0" ? `<div class="fila"><div><label for="r0">Saldo (€)</label><input class="campo" type="number" id="r0" inputmode="decimal" step="0.01" value="${saldoRiesgo0()}"></div>
+        <div><label for="r0p">Objetivo (% del invertido)</label><input class="campo" type="number" id="r0p" inputmode="decimal" step="0.5" min="0" max="95" value="${obj === null ? "" : Math.round(obj * 1000) / 10}" placeholder="Sin objetivo"></div></div>
+        <div class="botones"><button class="boton" id="r0ok">Guardar</button><button class="boton sec" data-cancela>Cancelar</button></div>`
+      : `<button class="enlace" data-edcuenta="riesgo0">Editar saldo y porcentaje de riesgo 0</button>`}</section>`;
 }
 function vCartera() {
   const d = datos, res = d.total - d.aportado;
   const barra = d.fondos.map((f) => `<div style="width:${(f.peso * 100).toFixed(2)}%;background:${COLOR[f.clase]}"></div>`).join("");
+  const pendAj = JSON.parse(guardado("gestor_ajustes_pend") || "{}");
   const fondos = d.fondos.map((f) => `
     <div class="fondo"><span class="punto" style="background:${COLOR[f.clase]}"></span>
       <div class="nombre"><span>${BLOQUE[f.clase]}</span><span class="suave">${esc(f.corto)}</span></div>
-      <div class="valor"><b>${eur(f.valor)}</b><span class="suave">${pct(f.peso)} · obj. ${pct(f.objetivo)}</span></div></div>`).join("");
+      <div class="valor"><b>${eur(f.valor)}</b><span class="suave">${pct(f.peso)} · obj. ${pct(f.objetivo)}</span></div></div>
+    ${pendAj[f.isin] && pendAj[f.isin].t > Date.parse(d.generado) ? `<span class="suave" style="color:var(--azul);padding-left:20px">Ajuste a ${eur(pendAj[f.isin].v)} pendiente de aplicar</span>` : ""}
+    ${filtro.editFondo === f.isin ? `<div class="fila"><input class="campo" type="number" id="fval" inputmode="decimal" step="0.01" min="0" value="${f.valor.toFixed(2)}" aria-label="Valor actual de ${esc(f.corto)}"><button class="boton" id="fok" style="flex:0 0 auto">Guardar</button><button class="boton sec" data-cancela style="flex:0 0 auto">Cancelar</button></div>
+      <span class="suave">Pon lo que vale hoy según MyInvestor. No cuenta como aportación: si has metido dinero nuevo, usa "Registrar aportación".</span>`
+      : `<button class="enlace" data-edfondo="${esc(f.isin)}" style="padding:0 0 4px 20px;font-size:13px">Editar valor</button>`}`).join("");
   const pend = d.avisos.length || d.traspaso_en_curso;
   const estado = pend
     ? `<a href="#avisos" class="tarjeta aviso"><h2 style="color:var(--azul)">Hay ${d.traspaso_en_curso ? "un traspaso en curso" : "avisos nuevos"}</h2><span class="suave">Toca para verlos</span></a>`
@@ -282,7 +302,9 @@ function vGastos() {
     <section class="tarjeta filtros">
       <input id="buscar" type="search" placeholder="Buscar por nombre" value="${esc(f.texto)}" aria-label="Buscar por nombre">
       <div class="segmento" role="group" aria-label="Enviado o recibido">${[["todos", "Todos"], ["enviado", "Enviados"], ["recibido", "Recibidos"]].map(([k, t]) => `<button type="button" data-sent="${k}" class="${f.sentido === k ? "on" : ""}">${t}</button>`).join("")}</div>
-      <div class="etiquetas">${gastos.obj.etiquetas.map((e) => `<button type="button" class="etq ${f.etqs.includes(e) ? "on" : ""}" data-fe="${esc(e)}">${esc(e)}</button>`).join("")}</div>
+      <div class="etiquetas">${gastos.obj.etiquetas.map((e) => `<button type="button" class="etq ${f.etqs.includes(e) ? "on" : ""}" data-fe="${esc(e)}">${esc(e)}</button>`).join("")}
+        <button type="button" class="etq" id="netq" style="border-style:dashed;color:var(--azul)">+ Nueva etiqueta</button></div>
+      ${f.creandoEtq ? `<div class="fila"><input id="netqnombre" type="text" placeholder="Nombre de la etiqueta" autocomplete="off" aria-label="Nombre de la nueva etiqueta"><button type="button" class="boton" id="netqok" style="flex:0 0 auto">Crear</button></div>` : ""}
       <div class="fila"><input class="campo" id="fmin" type="number" inputmode="decimal" placeholder="Importe mín." value="${esc(f.min)}" aria-label="Importe mínimo">
         <input class="campo" id="fmax" type="number" inputmode="decimal" placeholder="Importe máx." value="${esc(f.max)}" aria-label="Importe máximo">
         <select id="orden" aria-label="Ordenar">${[["fecha-desc", "Más recientes"], ["fecha-asc", "Más antiguos"], ["importe-desc", "Mayor importe"], ["importe-asc", "Menor importe"]].map(([k, t]) => `<option value="${k}" ${f.orden === k ? "selected" : ""}>${t}</option>`).join("")}</select></div>
@@ -315,7 +337,8 @@ function vAjustes(error) {
       ${token ? '<button class="boton sec" id="olvidar">Olvidar el token en este dispositivo</button>' : ""}
     </section>
     ${gastos ? `<section class="tarjeta"><h2>Etiquetas de gastos</h2><div class="etiquetas">${gastos.obj.etiquetas.map((e) => `<button class="etq" data-borra="${esc(e)}" aria-label="Borrar etiqueta ${esc(e)}">${esc(e)} ×</button>`).join("")}</div>
-      <span class="suave">Toca una etiqueta para borrarla. Los movimientos que la tenían la pierden.</span></section>` : ""}
+      <span class="suave">Toca una etiqueta para borrarla. Los movimientos que la tenían la pierden.</span>
+      <div class="fila"><input id="ajetq" type="text" placeholder="Nueva etiqueta" autocomplete="off" aria-label="Nueva etiqueta"><button class="boton" id="ajetqok" style="flex:0 0 auto">Crear</button></div></section>` : ""}
     <section class="tarjeta"><h2>Actualizar ahora</h2><span class="suave">Lanza el gestor fuera de su hora habitual (tarda uno o dos minutos).</span>
       <button class="boton sec" id="lanzar">Lanzar el gestor</button></section>`;
 }
@@ -347,13 +370,37 @@ function pintar(ruta) {
 const $ = (id) => document.getElementById(id);
 function enganchar(ruta) {
   if (ruta === "cartera") {
-    const e1 = $("r0edit"); if (e1) e1.addEventListener("click", () => { filtro.editandoRiesgo0 = true; pintar("cartera"); });
-    const e2 = $("r0ok"); if (e2) e2.addEventListener("click", async () => {
-      const v = parseFloat($("r0").value); if (isNaN(v)) return toast("Escribe un importe");
-      e2.disabled = true;
-      try { await modificar("cuentas", (o) => { o.cuentas.find((c) => c.id === "riesgo0").saldo = Math.round(v * 100) / 100; }, "saldo riesgo 0");
-        filtro.editandoRiesgo0 = false; toast("Saldo actualizado"); pintar("cartera"); }
-      catch (e) { toast("No se pudo guardar: " + e.message); e2.disabled = false; }
+    document.querySelectorAll("[data-edcuenta]").forEach((b) => b.addEventListener("click", () => { filtro.editCuenta = b.dataset.edcuenta; filtro.editFondo = null; pintar("cartera"); }));
+    document.querySelectorAll("[data-edfondo]").forEach((b) => b.addEventListener("click", () => { filtro.editFondo = b.dataset.edfondo; filtro.editCuenta = null; pintar("cartera"); }));
+    document.querySelectorAll("[data-cancela]").forEach((b) => b.addEventListener("click", () => { filtro.editFondo = null; filtro.editCuenta = null; pintar("cartera"); }));
+    const cc = $("ccok"); if (cc) cc.addEventListener("click", async () => {
+      const real = parseFloat($("ccval").value); if (isNaN(real)) return toast("Escribe un importe");
+      cc.disabled = true;
+      try { await modificar("cuentas", (o) => { const c = o.cuentas.find((x) => x.id === "corriente");
+          const neto = gastos.obj.movimientos.reduce((a, m) => a + (m.sentido === "recibido" ? m.importe : -m.importe), 0);
+          c.saldo_base = Math.round((real - neto) * 100) / 100; }, "editar saldo corriente");
+        filtro.editCuenta = null; toast("Saldo actualizado"); pintar("cartera"); }
+      catch (e) { toast("No se pudo guardar: " + e.message); cc.disabled = false; }
+    });
+    const r0 = $("r0ok"); if (r0) r0.addEventListener("click", async () => {
+      const v = parseFloat($("r0").value), ptxt = $("r0p").value.trim(), pv = ptxt === "" ? null : parseFloat(ptxt) / 100;
+      if (isNaN(v) || v < 0) return toast("Escribe un saldo válido");
+      if (pv !== null && (isNaN(pv) || pv < 0 || pv >= 0.96)) return toast("El porcentaje debe estar entre 0 y 95");
+      r0.disabled = true;
+      try { await modificar("cuentas", (o) => { const c = o.cuentas.find((x) => x.id === "riesgo0");
+          c.saldo = Math.round(v * 100) / 100; if (pv === null) delete c.objetivo_pct; else c.objetivo_pct = Math.round(pv * 10000) / 10000; }, "editar riesgo 0");
+        filtro.editCuenta = null; toast("Guardado"); pintar("cartera"); }
+      catch (e) { toast("No se pudo guardar: " + e.message); r0.disabled = false; }
+    });
+    const fok = $("fok"); if (fok) fok.addEventListener("click", async () => {
+      const v = parseFloat($("fval").value), isin = filtro.editFondo; if (isNaN(v) || v < 0) return toast("Escribe un importe válido");
+      fok.disabled = true;
+      try { await anadirMovimiento(`${hoyISO()},ajuste,${isin},${v.toFixed(2)},,,pendiente,ajuste manual (app)`);
+        const pa = JSON.parse(guardado("gestor_ajustes_pend") || "{}"); pa[isin] = { v, fecha: hoyISO(), t: Date.now() }; guardado("gestor_ajustes_pend", JSON.stringify(pa));
+        const ok = await lanzarGestor(); filtro.editFondo = null;
+        toast(ok ? "Ajuste enviado. El gestor lo aplica en 1–2 minutos." : "Ajuste guardado. Se aplicará en la próxima ejecución.");
+        pintar("cartera"); }
+      catch (e) { toast("No se pudo guardar: " + e.message); fok.disabled = false; }
     });
   }
   if (ruta === "gastos" && gastos) engancharGastos();
@@ -371,6 +418,9 @@ function enganchar(ruta) {
     $("chatform").addEventListener("submit", (ev) => { ev.preventDefault(); enviar($("pregunta").value); });
     document.querySelectorAll("[data-sug]").forEach((b) => b.addEventListener("click", () => enviar(b.dataset.sug)));
   }
+  if (ruta === "ajustes" && $("ajetqok")) $("ajetqok").addEventListener("click", async () => {
+    try { if (await crearEtiqueta($("ajetq").value)) { vista.innerHTML = vAjustes(); enganchar("ajustes"); } } catch (e) { toast("No se pudo crear: " + e.message); }
+  });
   if (ruta === "ajustes") document.querySelectorAll("[data-borra]").forEach((b) => b.addEventListener("click", async () => {
     const e = b.dataset.borra;
     try { await modificar("gastos", (o) => { o.etiquetas = o.etiquetas.filter((x) => x !== e); o.movimientos.forEach((m) => (m.etiquetas = (m.etiquetas || []).filter((x) => x !== e))); }, "borrar etiqueta " + e);
@@ -418,8 +468,18 @@ function enganchar(ruta) {
   }
 }
 
+async function crearEtiqueta(nombre) {
+  nombre = nombre.trim(); if (!nombre) return false;
+  if (gastos.obj.etiquetas.some((e) => e.toLowerCase() === nombre.toLowerCase())) { toast("Esa etiqueta ya existe"); return false; }
+  await modificar("gastos", (o) => { if (!o.etiquetas.includes(nombre)) o.etiquetas.push(nombre); }, "nueva etiqueta " + nombre);
+  toast("Etiqueta creada"); return true;
+}
 function engancharGastos() {
   const f = filtro, re = () => pintar("gastos");
+  $("netq").addEventListener("click", () => { f.creandoEtq = !f.creandoEtq; re(); if (f.creandoEtq) $("netqnombre").focus(); });
+  const nok = $("netqok"); if (nok) nok.addEventListener("click", async () => {
+    try { if (await crearEtiqueta($("netqnombre").value)) { f.creandoEtq = false; re(); } } catch (e) { toast("No se pudo crear: " + e.message); }
+  });
   const nuevo = $("nuevo"); if (nuevo) nuevo.addEventListener("click", () => { f.nuevo = true; f.editando = null; re(); });
   const bus = $("buscar"); bus.addEventListener("input", () => { f.texto = bus.value; const pos = bus.selectionStart; re(); const b2 = $("buscar"); b2.focus(); b2.setSelectionRange(pos, pos); });
   document.querySelectorAll("[data-sent]").forEach((b) => b.addEventListener("click", () => { f.sentido = b.dataset.sent; re(); }));
