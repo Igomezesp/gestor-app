@@ -7,6 +7,10 @@ const BLOQUE = { RV: "Renta variable mundial", RF: "Renta fija corto plazo", MON
 const REPO_DEF = "Igomezesp/gestor-inversiones";
 const vista = document.getElementById("vista");
 let datos = null;
+let cuentas = null, gastos = null;          // { obj, sha }
+let docs = null;                            // documentos para el chat
+const chatLog = [];
+const filtro = { texto: "", etqs: [], sentido: "todos", min: "", max: "", orden: "fecha-desc", editando: null, nuevo: false };
 
 // ---------- utilidades ----------
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -47,6 +51,58 @@ async function anadirMovimiento(fila) {
   await api("/contents/data/movimientos.csv", { method: "PUT",
     body: JSON.stringify({ message: "App: " + fila.split(",")[1], content: textoAb64(csv), sha: r.sha }) });
 }
+async function leerJSON(ruta) {
+  const r = await (await api(`/contents/${ruta}?t=${Date.now()}`, { cache: "no-store" })).json();
+  return { obj: JSON.parse(b64aTexto(r.content)), sha: r.sha };
+}
+async function escribirJSON(ruta, actual, mensaje) {
+  const cuerpo = JSON.stringify(actual.obj, null, 1) + "\n";
+  const r = await (await api(`/contents/${ruta}`, { method: "PUT",
+    body: JSON.stringify({ message: "App: " + mensaje, content: textoAb64(cuerpo), sha: actual.sha }) })).json();
+  actual.sha = r.content.sha;
+  guardado("gestor_cache_" + ruta, JSON.stringify(actual.obj));
+}
+async function cargarCuentas() {
+  try { cuentas = await leerJSON("data/cuentas.json"); gastos = await leerJSON("data/gastos.json"); }
+  catch (e) {
+    const c = guardado("gestor_cache_data/cuentas.json"), g = guardado("gestor_cache_data/gastos.json");
+    if (c && g) { cuentas = { obj: JSON.parse(c), sha: null }; gastos = { obj: JSON.parse(g), sha: null }; } else throw e;
+  }
+  guardado("gestor_cache_data/cuentas.json", JSON.stringify(cuentas.obj));
+  guardado("gestor_cache_data/gastos.json", JSON.stringify(gastos.obj));
+}
+// Escritura con reintento: si el archivo cambió en el repositorio (409), se relee y se reaplica el cambio
+async function modificar(cual, cambio, mensaje) {
+  const ruta = cual === "gastos" ? "data/gastos.json" : "data/cuentas.json";
+  for (let i = 0; i < 2; i++) {
+    const actual = cual === "gastos" ? gastos : cuentas;
+    if (!actual.sha) { const n = await leerJSON(ruta); actual.obj = n.obj; actual.sha = n.sha; }
+    cambio(actual.obj);
+    try { await escribirJSON(ruta, actual, mensaje); return; }
+    catch (e) { if (e.status !== 409 && e.status !== 422) throw e; const n = await leerJSON(ruta); actual.obj = n.obj; actual.sha = n.sha; }
+  }
+  throw new Error("conflicto al guardar");
+}
+const saldoCorriente = () => {
+  const c = cuentas?.obj.cuentas.find((x) => x.id === "corriente"); if (!c) return 0;
+  return (c.saldo_base || 0) + (gastos?.obj.movimientos || []).reduce((a, m) => a + (m.sentido === "recibido" ? m.importe : -m.importe), 0);
+};
+const saldoRiesgo0 = () => cuentas?.obj.cuentas.find((x) => x.id === "riesgo0")?.saldo || 0;
+async function cargarDocs() {
+  if (docs) return docs;
+  const out = [];
+  const leer = async (ruta, titulo) => { try { const r = await api(`/contents/${ruta}`, { headers: { Accept: "application/vnd.github.raw+json" } }); out.push({ titulo, texto: await r.text() }); } catch (e) {} };
+  await leer("docs/fundamentos.md", "Fundamentos");
+  await leer("informes/ultimo.md", "Último informe diario");
+  try {
+    const lista = await (await api("/contents/informes")).json();
+    const revs = lista.filter((f) => /^revision-mensual-.*\.md$/.test(f.name)).map((f) => f.name).sort().slice(-6);
+    for (const n of revs) await leer("informes/" + n, "Revisión " + n.replace("revision-mensual-", "").replace(".md", ""));
+  } catch (e) {}
+  if (out.length) { docs = out; guardado("gestor_cache_docs", JSON.stringify(out)); }
+  else { try { docs = JSON.parse(guardado("gestor_cache_docs") || "[]"); } catch (e) { docs = []; } }
+  return docs;
+}
 async function lanzarGestor() {
   try { await api("/actions/workflows/diario.yml/dispatches", { method: "POST", body: JSON.stringify({ ref: "main" }) }); return true; }
   catch (e) { return false; }
@@ -66,6 +122,16 @@ function cabecera(titulo, sub) {
   return `${avisoCaducidad()}<div class="cabecera"><div><h1>${esc(titulo)}</h1>${sub ? `<div class="suave">${esc(sub)}</div>` : ""}</div><div style="display:flex;align-items:center;gap:8px">${sim}${engranaje}</div></div>`;
 }
 
+function bloqueCuentas() {
+  if (!cuentas) return "";
+  const total = datos.total + saldoCorriente() + saldoRiesgo0();
+  const editar = filtro.editandoRiesgo0;
+  return `<section class="tarjeta"><div class="cabecera"><h2>Otras cuentas</h2><span class="suave">Patrimonio total ${eur(total)}</span></div>
+    <a href="#gastos" class="cuenta"><div><b style="font-size:14px">Cuenta corriente (tarjeta)</b><div class="suave">Ver gastos y movimientos</div></div><b>${eur(saldoCorriente())}</b></a>
+    <div class="cuenta"><div><b style="font-size:14px">Renta fija · riesgo 0</b><div class="suave">Cuenta remunerada o depósito</div></div><b>${eur(saldoRiesgo0())}</b></div>
+    ${editar ? `<div class="fila"><input class="campo" type="number" id="r0" inputmode="decimal" step="0.01" value="${saldoRiesgo0()}" aria-label="Nuevo saldo de la cuenta de riesgo 0"><button class="boton" id="r0ok">Guardar</button></div>`
+             : `<button class="enlace" id="r0edit">Actualizar saldo de riesgo 0</button>`}</section>`;
+}
 function vCartera() {
   const d = datos, res = d.total - d.aportado;
   const barra = d.fondos.map((f) => `<div style="width:${(f.peso * 100).toFixed(2)}%;background:${COLOR[f.clase]}"></div>`).join("");
@@ -83,7 +149,8 @@ function vCartera() {
         <span class="cifra">${eur(d.total)}</span>
         <div class="fila-datos"><span>Aportado ${eur(d.aportado)}</span><b>Resultado ${eur(res)} (${pct(d.aportado ? res / d.aportado : 0, 2)})</b></div></section>
       ${estado}
-      <a href="#aportar" class="boton">+ Registrar aportación</a></div>
+      <a href="#aportar" class="boton">+ Registrar aportación</a>
+      ${bloqueCuentas()}</div>
       <section class="tarjeta"><div class="cabecera"><h2>Reparto</h2><span class="suave">Objetivo RV ${pct(d.objetivo_rv)} · límites ${pct(d.limites_rv[0], 0)}–${pct(d.limites_rv[1], 0)}</span></div>
         <div class="barra">${barra}</div>${fondos}
         <span class="suave">Actualizado ${esc(d.generado.replace("T", " ").slice(0, 16))}</span></section></div>`;
@@ -171,6 +238,68 @@ function vAprende() {
       <span class="suave">Riesgo de cola a un mes (CVaR 95 %): ${pct(a.cvar_mensual, 2)}. Próxima revisión: ${esc(d.proxima_revision)}.</span></section></div></div>`;
 }
 
+function movsFiltrados() {
+  const n = window.Bot.norm, f = filtro;
+  let m = gastos.obj.movimientos.slice();
+  if (f.texto) m = m.filter((x) => n(x.concepto + " " + (x.nota || "")).includes(n(f.texto)));
+  if (f.etqs.length) m = m.filter((x) => (x.etiquetas || []).some((e) => f.etqs.includes(e)));
+  if (f.sentido !== "todos") m = m.filter((x) => x.sentido === f.sentido);
+  if (f.min !== "") m = m.filter((x) => x.importe >= parseFloat(f.min));
+  if (f.max !== "") m = m.filter((x) => x.importe <= parseFloat(f.max));
+  const [k, dir] = f.orden.split("-");
+  m.sort((a, b) => { const va = k === "fecha" ? a.fecha + (a.id || "") : a.importe, vb = k === "fecha" ? b.fecha + (b.id || "") : b.importe;
+    return (va < vb ? -1 : va > vb ? 1 : 0) * (dir === "desc" ? -1 : 1); });
+  return m;
+}
+function formMovimiento(m) {
+  const etqs = gastos.obj.etiquetas, sel = new Set(m?.etiquetas || []);
+  return `<section class="tarjeta formulario" id="formmov"><h2>${m ? "Editar movimiento" : "Nuevo movimiento"}</h2>
+    <div class="segmento" role="group" aria-label="Tipo"><button type="button" data-s="enviado" class="${!m || m.sentido === "enviado" ? "on" : ""}">Pago (enviado)</button><button type="button" data-s="recibido" class="${m?.sentido === "recibido" ? "on" : ""}">Ingreso (recibido)</button></div>
+    <label for="fconcepto">Concepto</label><input id="fconcepto" type="text" value="${esc(m?.concepto || "")}" placeholder="Supermercado, Netflix, nómina…" autocomplete="off">
+    <div class="fila"><div><label for="fimporte">Importe (€)</label><input id="fimporte" class="campo" type="number" inputmode="decimal" step="0.01" min="0" value="${m ? m.importe : ""}"></div>
+      <div><label for="ffecha">Fecha</label><input id="ffecha" class="campo" type="date" value="${m?.fecha || hoyISO()}"></div></div>
+    <label>Etiquetas</label><div class="etiquetas" id="fetqs">${etqs.map((e) => `<button type="button" class="etq ${sel.has(e) ? "on" : ""}" data-e="${esc(e)}">${esc(e)}</button>`).join("")}</div>
+    <div class="fila"><input id="fnueva" type="text" placeholder="Nueva etiqueta" autocomplete="off"><button type="button" class="boton sec" id="fcrear" style="flex:0 0 auto">Crear</button></div>
+    <label for="fnota">Nota (opcional)</label><input id="fnota" type="text" value="${esc(m?.nota || "")}" autocomplete="off">
+    <div class="botones"><button class="boton" id="fguardar">Guardar</button><button class="boton sec" id="fcancelar">Cancelar</button></div>
+    ${m ? '<button class="enlace" id="fborrar" style="color:var(--rojo)">Borrar este movimiento</button>' : ""}</section>`;
+}
+function vGastos() {
+  if (!gastos) return `${cabecera("Gastos")}<div class="tarjeta"><span class="suave">Cargando…</span></div>`;
+  const f = filtro, movs = movsFiltrados();
+  const env = movs.filter((m) => m.sentido === "enviado").reduce((a, m) => a + m.importe, 0);
+  const rec = movs.filter((m) => m.sentido === "recibido").reduce((a, m) => a + m.importe, 0);
+  const editM = f.editando ? gastos.obj.movimientos.find((m) => m.id === f.editando) : null;
+  const lista = movs.length ? movs.map((m) => `<button class="mov" data-id="${esc(m.id)}"><div class="izq"><span class="concepto">${esc(m.concepto)}</span>
+      <span class="suave">${fechaLarga(m.fecha)}${(m.etiquetas || []).map((e) => ` <span class="etq-mini">${esc(e)}</span>`).join("")}</span></div>
+      <span class="imp ${m.sentido === "enviado" ? "menos" : "mas"}">${m.sentido === "enviado" ? "−" : "+"}${eur(m.importe)}</span></button>`).join("")
+    : `<div class="item"><div class="texto suave">${gastos.obj.movimientos.length ? "Ningún movimiento cumple los filtros." : "Aún no hay movimientos. Añade el primero con el botón de arriba."}</div></div>`;
+  return `${cabecera("Gastos", "Cuenta corriente (tarjeta)")}
+    <section class="tarjeta oscura"><span class="etiqueta">Saldo de la cuenta corriente</span><span class="cifra">${eur(saldoCorriente())}</span>
+      <button class="enlace" id="ajsaldo" style="color:#93C5FD">Ajustar al saldo real del banco</button></section>
+    ${f.ajustando ? `<section class="tarjeta formulario"><label for="saldoreal">Saldo real según tu banco</label><div class="fila"><input id="saldoreal" class="campo" type="number" inputmode="decimal" step="0.01"><button class="boton" id="saldook" style="flex:0 0 auto">Ajustar</button></div><span class="suave">No crea ningún movimiento: solo corrige el saldo de partida.</span></section>` : ""}
+    ${f.nuevo || editM ? formMovimiento(editM) : `<button class="boton" id="nuevo">+ Nuevo movimiento</button>`}
+    <section class="tarjeta filtros">
+      <input id="buscar" type="search" placeholder="Buscar por nombre" value="${esc(f.texto)}" aria-label="Buscar por nombre">
+      <div class="segmento" role="group" aria-label="Enviado o recibido">${[["todos", "Todos"], ["enviado", "Enviados"], ["recibido", "Recibidos"]].map(([k, t]) => `<button type="button" data-sent="${k}" class="${f.sentido === k ? "on" : ""}">${t}</button>`).join("")}</div>
+      <div class="etiquetas">${gastos.obj.etiquetas.map((e) => `<button type="button" class="etq ${f.etqs.includes(e) ? "on" : ""}" data-fe="${esc(e)}">${esc(e)}</button>`).join("")}</div>
+      <div class="fila"><input class="campo" id="fmin" type="number" inputmode="decimal" placeholder="Importe mín." value="${esc(f.min)}" aria-label="Importe mínimo">
+        <input class="campo" id="fmax" type="number" inputmode="decimal" placeholder="Importe máx." value="${esc(f.max)}" aria-label="Importe máximo">
+        <select id="orden" aria-label="Ordenar">${[["fecha-desc", "Más recientes"], ["fecha-asc", "Más antiguos"], ["importe-desc", "Mayor importe"], ["importe-asc", "Menor importe"]].map(([k, t]) => `<option value="${k}" ${f.orden === k ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+    </section>
+    <div class="resumen"><div><span class="suave">Enviado</span><b class="menos">${eur(env)}</b></div><div><span class="suave">Recibido</span><b class="mas">${eur(rec)}</b></div><div><span class="suave">Movimientos</span><b>${movs.length}</b></div></div>
+    <div class="lista">${lista}</div>`;
+}
+function vChat() {
+  const sug = ["¿Cuánto he gastado este mes?", "¿En qué gasto más?", "¿Cuál es mi patrimonio?", "¿Por qué un 30 % en renta variable?", "¿Qué es el CVaR?", "¿Cómo aprende el gestor?"];
+  const burbujas = chatLog.length ? chatLog.map((m) => `<div class="burbuja ${m.yo ? "yo" : "bot"}">${esc(m.texto)}${m.fuente ? `<span class="fuente">Fuente: ${esc(m.fuente)}</span>` : ""}</div>`).join("")
+    : `<div class="burbuja bot">Hola. Puedo consultar tus cuentas, tus gastos, la cartera, lo que ha aprendido el gestor y los fundamentos en los que se basa. No doy consejos nuevos ni muevo dinero: solo busco en tus datos.</div>`;
+  return `${cabecera("Chat", "Consulta tus datos y los fundamentos del gestor")}
+    <div class="chat" id="chatlog">${burbujas}</div>
+    ${chatLog.length ? "" : `<div class="etiquetas">${sug.map((t) => `<button class="etq" data-sug="${esc(t)}">${esc(t)}</button>`).join("")}</div>`}
+    <form class="entrada" id="chatform"><input id="pregunta" type="text" placeholder="Escribe tu pregunta" autocomplete="off" aria-label="Pregunta"><button class="boton" style="flex:0 0 auto">Enviar</button></form>`;
+}
+
 function vAjustes(error) {
   const { repo, token } = conf();
   return `${cabecera("Ajustes")}
@@ -185,6 +314,8 @@ function vAjustes(error) {
       <button class="boton" id="conectar">Guardar y conectar</button>
       ${token ? '<button class="boton sec" id="olvidar">Olvidar el token en este dispositivo</button>' : ""}
     </section>
+    ${gastos ? `<section class="tarjeta"><h2>Etiquetas de gastos</h2><div class="etiquetas">${gastos.obj.etiquetas.map((e) => `<button class="etq" data-borra="${esc(e)}" aria-label="Borrar etiqueta ${esc(e)}">${esc(e)} ×</button>`).join("")}</div>
+      <span class="suave">Toca una etiqueta para borrarla. Los movimientos que la tenían la pierden.</span></section>` : ""}
     <section class="tarjeta"><h2>Actualizar ahora</h2><span class="suave">Lanza el gestor fuera de su hora habitual (tarda uno o dos minutos).</span>
       <button class="boton sec" id="lanzar">Lanzar el gestor</button></section>`;
 }
@@ -194,7 +325,7 @@ async function mostrar() {
   const ruta = (location.hash || "#cartera").slice(1);
   document.querySelectorAll(".nav a").forEach((a) => a.classList.toggle("activa", a.dataset.ruta === ruta));
   if (!conf().token && ruta !== "ajustes") { location.hash = "#ajustes"; return; }
-  if (ruta === "ajustes") { vista.innerHTML = vAjustes(); enganchar(ruta); return; }
+  if (ruta === "ajustes") { if (!cuentas && conf().token) { try { await cargarCuentas(); } catch (e) {} } vista.innerHTML = vAjustes(); enganchar(ruta); return; }
   if (!datos) {
     const c = guardado("gestor_cache"); if (c) { try { datos = JSON.parse(c); } catch (e) {} }
     if (!datos) vista.innerHTML = `${cabecera("Cargando…")}<div class="tarjeta"><span class="suave">Leyendo tus datos…</span></div>`;
@@ -203,12 +334,49 @@ async function mostrar() {
       toast("Sin conexión: mostrando los últimos datos guardados");
     }
   }
-  const v = { cartera: vCartera, avisos: vAvisos, aportar: vAportar, aprende: vAprende }[ruta] || vCartera;
+  if (!cuentas) { try { await cargarCuentas(); } catch (e) { /* cuentas aún no disponibles */ } }
+  if (ruta === "chat") cargarDocs().catch(() => {});
+  pintar(ruta);
+}
+function pintar(ruta) {
+  const v = { cartera: vCartera, avisos: vAvisos, aportar: vAportar, aprende: vAprende, gastos: vGastos, chat: vChat }[ruta] || vCartera;
   vista.innerHTML = v();
   enganchar(ruta);
 }
 
+const $ = (id) => document.getElementById(id);
 function enganchar(ruta) {
+  if (ruta === "cartera") {
+    const e1 = $("r0edit"); if (e1) e1.addEventListener("click", () => { filtro.editandoRiesgo0 = true; pintar("cartera"); });
+    const e2 = $("r0ok"); if (e2) e2.addEventListener("click", async () => {
+      const v = parseFloat($("r0").value); if (isNaN(v)) return toast("Escribe un importe");
+      e2.disabled = true;
+      try { await modificar("cuentas", (o) => { o.cuentas.find((c) => c.id === "riesgo0").saldo = Math.round(v * 100) / 100; }, "saldo riesgo 0");
+        filtro.editandoRiesgo0 = false; toast("Saldo actualizado"); pintar("cartera"); }
+      catch (e) { toast("No se pudo guardar: " + e.message); e2.disabled = false; }
+    });
+  }
+  if (ruta === "gastos" && gastos) engancharGastos();
+  if (ruta === "chat") {
+    const enviar = async (texto) => {
+      if (!texto.trim()) return;
+      chatLog.push({ yo: true, texto });
+      await cargarDocs().catch(() => {});
+      const r = window.Bot.responder(texto, { datos, cuentas: cuentas?.obj, gastos: gastos?.obj, docs, saldoCorriente });
+      chatLog.push({ yo: false, texto: r.texto, fuente: r.fuente });
+      pintar("chat");
+      const ult = document.querySelectorAll(".burbuja"); if (ult.length) ult[ult.length - 1].scrollIntoView({ block: "end" });
+      $("pregunta").focus();
+    };
+    $("chatform").addEventListener("submit", (ev) => { ev.preventDefault(); enviar($("pregunta").value); });
+    document.querySelectorAll("[data-sug]").forEach((b) => b.addEventListener("click", () => enviar(b.dataset.sug)));
+  }
+  if (ruta === "ajustes") document.querySelectorAll("[data-borra]").forEach((b) => b.addEventListener("click", async () => {
+    const e = b.dataset.borra;
+    try { await modificar("gastos", (o) => { o.etiquetas = o.etiquetas.filter((x) => x !== e); o.movimientos.forEach((m) => (m.etiquetas = (m.etiquetas || []).filter((x) => x !== e))); }, "borrar etiqueta " + e);
+      toast("Etiqueta borrada"); vista.innerHTML = vAjustes(); enganchar("ajustes"); }
+    catch (err) { toast("No se pudo borrar: " + err.message); }
+  }));
   if (ruta === "aportar") {
     const inp = document.getElementById("importe");
     inp.addEventListener("input", pintarReparto);
@@ -248,6 +416,63 @@ function enganchar(ruta) {
     if (o) o.addEventListener("click", () => { guardado("gestor_token", null); guardado("gestor_cache", null); datos = null; mostrar(); });
     document.getElementById("lanzar").addEventListener("click", async () => toast((await lanzarGestor()) ? "Gestor lanzado: vuelve en uno o dos minutos." : "No se pudo lanzar: revisa el permiso Actions del token."));
   }
+}
+
+function engancharGastos() {
+  const f = filtro, re = () => pintar("gastos");
+  const nuevo = $("nuevo"); if (nuevo) nuevo.addEventListener("click", () => { f.nuevo = true; f.editando = null; re(); });
+  const bus = $("buscar"); bus.addEventListener("input", () => { f.texto = bus.value; const pos = bus.selectionStart; re(); const b2 = $("buscar"); b2.focus(); b2.setSelectionRange(pos, pos); });
+  document.querySelectorAll("[data-sent]").forEach((b) => b.addEventListener("click", () => { f.sentido = b.dataset.sent; re(); }));
+  document.querySelectorAll("[data-fe]").forEach((b) => b.addEventListener("click", () => { const e = b.dataset.fe; f.etqs = f.etqs.includes(e) ? f.etqs.filter((x) => x !== e) : [...f.etqs, e]; re(); }));
+  $("fmin").addEventListener("change", (ev) => { f.min = ev.target.value; re(); });
+  $("fmax").addEventListener("change", (ev) => { f.max = ev.target.value; re(); });
+  $("orden").addEventListener("change", (ev) => { f.orden = ev.target.value; re(); });
+  document.querySelectorAll(".mov").forEach((b) => b.addEventListener("click", () => { f.editando = b.dataset.id; f.nuevo = false; re(); window.scrollTo({ top: 0, behavior: "smooth" }); }));
+  $("ajsaldo").addEventListener("click", () => { f.ajustando = !f.ajustando; re(); });
+  const sok = $("saldook"); if (sok) sok.addEventListener("click", async () => {
+    const real = parseFloat($("saldoreal").value); if (isNaN(real)) return toast("Escribe el saldo");
+    sok.disabled = true;
+    try { await modificar("cuentas", (o) => { const c = o.cuentas.find((x) => x.id === "corriente");
+        const neto = gastos.obj.movimientos.reduce((a, m) => a + (m.sentido === "recibido" ? m.importe : -m.importe), 0);
+        c.saldo_base = Math.round((real - neto) * 100) / 100; }, "ajustar saldo corriente");
+      f.ajustando = false; toast("Saldo ajustado"); re(); }
+    catch (e) { toast("No se pudo guardar: " + e.message); sok.disabled = false; }
+  });
+  const form = $("formmov"); if (!form) return;
+  let sentido = form.querySelector(".segmento .on")?.dataset.s || "enviado";
+  form.querySelectorAll("[data-s]").forEach((b) => b.addEventListener("click", () => { sentido = b.dataset.s; form.querySelectorAll("[data-s]").forEach((x) => x.classList.toggle("on", x === b)); }));
+  form.querySelectorAll("[data-e]").forEach((b) => b.addEventListener("click", () => b.classList.toggle("on")));
+  $("fcrear").addEventListener("click", async () => {
+    const nombre = $("fnueva").value.trim(); if (!nombre) return;
+    if (gastos.obj.etiquetas.some((e) => e.toLowerCase() === nombre.toLowerCase())) return toast("Esa etiqueta ya existe");
+    try { await modificar("gastos", (o) => { if (!o.etiquetas.includes(nombre)) o.etiquetas.push(nombre); }, "nueva etiqueta " + nombre);
+      const cont = $("fetqs"); const b = document.createElement("button"); b.type = "button"; b.className = "etq on"; b.dataset.e = nombre; b.textContent = nombre;
+      b.addEventListener("click", () => b.classList.toggle("on")); cont.appendChild(b); $("fnueva").value = ""; }
+    catch (e) { toast("No se pudo crear: " + e.message); }
+  });
+  $("fcancelar").addEventListener("click", () => { f.nuevo = false; f.editando = null; re(); });
+  $("fguardar").addEventListener("click", async (ev) => {
+    const concepto = $("fconcepto").value.trim(), importe = Math.round(parseFloat($("fimporte").value) * 100) / 100, fecha = $("ffecha").value;
+    if (!concepto || !(importe > 0) || !fecha) return toast("Rellena concepto, importe y fecha");
+    const etiquetas = [...form.querySelectorAll("[data-e].on")].map((b) => b.dataset.e);
+    const nota = $("fnota").value.trim();
+    ev.target.disabled = true;
+    const id = f.editando || (Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
+    try {
+      await modificar("gastos", (o) => {
+        const mov = { id, fecha, concepto, importe, sentido, etiquetas, nota };
+        const i = o.movimientos.findIndex((m) => m.id === id);
+        if (i >= 0) o.movimientos[i] = mov; else o.movimientos.push(mov);
+      }, (f.editando ? "editar " : "nuevo ") + "movimiento");
+      f.nuevo = false; f.editando = null; toast("Guardado"); re();
+    } catch (e) { toast("No se pudo guardar: " + e.message); ev.target.disabled = false; }
+  });
+  const borrar = $("fborrar"); if (borrar) borrar.addEventListener("click", async () => {
+    const id = f.editando;
+    try { await modificar("gastos", (o) => { o.movimientos = o.movimientos.filter((m) => m.id !== id); }, "borrar movimiento");
+      f.editando = null; toast("Movimiento borrado"); re(); }
+    catch (e) { toast("No se pudo borrar: " + e.message); }
+  });
 }
 
 window.addEventListener("hashchange", mostrar);
