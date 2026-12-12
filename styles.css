@@ -65,7 +65,7 @@ main { flex: 1; padding: calc(20px + env(safe-area-inset-top)) 20px 100px; displ
 .importe input { flex: 1; min-width: 0; border: 0; outline: none; font: 600 28px "Space Grotesk", sans-serif; color: var(--tinta); background: transparent; }
 .importe span { font: 600 22px "Space Grotesk", sans-serif; color: var(--suave); }
 label { font-size: 13px; font-weight: 600; color: var(--suave); }
-input[type=text], input[type=password] { width: 100%; min-height: 48px; border: 1px solid var(--gris); border-radius: 12px; padding: 0 14px; font: 15px Inter, sans-serif; }
+input[type=text], input[type=password], input[type=date] { width: 100%; min-height: 48px; border: 1px solid var(--gris); border-radius: 12px; padding: 0 14px; font: 15px Inter, sans-serif; }
 .lista { background: #FFF; border-radius: var(--radio); }
 .lista .item { padding: 14px 16px; display: flex; gap: 12px; border-bottom: 1px solid var(--linea); }
 .lista .item:last-child { border-bottom: 0; }

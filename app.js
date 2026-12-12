@@ -54,10 +54,16 @@ async function lanzarGestor() {
 const hoyISO = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" });
 
 // ---------- vistas ----------
+function avisoCaducidad() {
+  const c = guardado("gestor_caduca"); if (!c) return "";
+  const dias = Math.ceil((new Date(c + "T00:00:00") - new Date()) / 86400000);
+  if (dias > 30) return "";
+  return `<a href="#ajustes" class="error" style="display:block">${dias > 0 ? `El token de acceso caduca en ${dias} días` : "El token de acceso ha caducado"}: genera uno nuevo y pégalo en Ajustes.</a>`;
+}
 function cabecera(titulo, sub) {
   const sim = datos && datos.modo === "simulacion" ? '<span class="chip">Simulación</span>' : "";
   const engranaje = `<a href="#ajustes" class="engranaje" aria-label="Ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></a>`;
-  return `<div class="cabecera"><div><h1>${esc(titulo)}</h1>${sub ? `<div class="suave">${esc(sub)}</div>` : ""}</div><div style="display:flex;align-items:center;gap:8px">${sim}${engranaje}</div></div>`;
+  return `${avisoCaducidad()}<div class="cabecera"><div><h1>${esc(titulo)}</h1>${sub ? `<div class="suave">${esc(sub)}</div>` : ""}</div><div style="display:flex;align-items:center;gap:8px">${sim}${engranaje}</div></div>`;
 }
 
 function vCartera() {
@@ -174,6 +180,8 @@ function vAjustes(error) {
       <span class="suave">La app lee tus datos del repositorio privado con un token de GitHub. El token se guarda solo en este dispositivo.</span>
       <label for="repo">Repositorio</label><input id="repo" type="text" value="${esc(repo)}" autocomplete="off">
       <label for="token">Token de GitHub</label><input id="token" type="password" placeholder="${token ? "Guardado (escribe otro para cambiarlo)" : "github_pat_…"}" autocomplete="off">
+      <label for="caduca">El token caduca el</label><input id="caduca" type="date" value="${esc(guardado("gestor_caduca") || "")}">
+      <span class="suave">La app te avisará 30 días antes para que lo renueves (GitHub → Settings → Developer settings → Fine-grained tokens → Regenerate).</span>
       <button class="boton" id="conectar">Guardar y conectar</button>
       ${token ? '<button class="boton sec" id="olvidar">Olvidar el token en este dispositivo</button>' : ""}
     </section>
@@ -228,6 +236,9 @@ function enganchar(ruta) {
     document.getElementById("conectar").addEventListener("click", async () => {
       const t = document.getElementById("token").value.trim(), r = document.getElementById("repo").value.trim() || REPO_DEF;
       if (t) guardado("gestor_token", t);
+      const cad = document.getElementById("caduca").value;
+      if (cad) guardado("gestor_caduca", cad);
+      else if (t) { const f = new Date(); f.setFullYear(f.getFullYear() + 1); guardado("gestor_caduca", f.toISOString().slice(0, 10)); }
       guardado("gestor_repo", r);
       datos = null;
       try { await cargar(); toast("Conectado"); location.hash = "#cartera"; mostrar(); }

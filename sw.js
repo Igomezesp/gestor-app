@@ -1,5 +1,5 @@
 // Service worker: guarda la app para abrirla sin conexión. Los datos (API de GitHub) siempre van a la red.
-const CACHE = "gestor-v1";
+const CACHE = "gestor-v2";
 const ARCHIVOS = ["./", "index.html", "styles.css", "app.js", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"];
 
