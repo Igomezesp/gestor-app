@@ -9,6 +9,8 @@ const vista = document.getElementById("vista");
 let datos = null;
 let cuentas = null, gastos = null;          // { obj, sha }
 let docs = null;                            // documentos para el chat
+let perfil = null;                          // { obj, sha } de data/perfil.json
+const PERFIL_DEF = { ingresos: "estable", objetivo: "crecer", horizonte_anos: 5, fecha_meta: "", perdida_max: 0.185, gastos_mensuales: "", colchon_externo: "" };
 const chatLog = [];
 const filtro = { texto: "", etqs: [], sentido: "todos", min: "", max: "", orden: "fecha-desc", editando: null, nuevo: false };
 
@@ -88,6 +90,20 @@ const saldoCorriente = () => {
   return (c.saldo_base || 0) + (gastos?.obj.movimientos || []).reduce((a, m) => a + (m.sentido === "recibido" ? m.importe : -m.importe), 0);
 };
 const saldoRiesgo0 = () => cuentas?.obj.cuentas.find((x) => x.id === "riesgo0")?.saldo || 0;
+async function cargarPerfil() {
+  try { perfil = await leerJSON("data/perfil.json"); }
+  catch (e) { if (e.status === 404) perfil = { obj: { ...PERFIL_DEF }, sha: null }; else throw e; }
+}
+function colchonMeses(p) {
+  let gasto = parseFloat(p.gastos_mensuales);
+  if (!(gasto > 0) && gastos) {
+    const lim = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
+    const env = gastos.obj.movimientos.filter((m) => m.sentido === "enviado" && m.fecha >= lim).reduce((a, m) => a + m.importe, 0);
+    gasto = env > 0 ? env / 3 : NaN;
+  }
+  if (!(gasto > 0)) return null;
+  return (saldoCorriente() + saldoRiesgo0() + (parseFloat(p.colchon_externo) || 0)) / gasto;
+}
 async function cargarDocs() {
   if (docs) return docs;
   const out = [];
@@ -170,6 +186,7 @@ function vCartera() {
       ${bloqueCuentas()}</div>
       <section class="tarjeta"><div class="cabecera"><h2>Reparto</h2><span class="suave">Objetivo RV ${pct(d.objetivo_rv)} · límites ${pct(d.limites_rv[0], 0)}–${pct(d.limites_rv[1], 0)}</span></div>
         <div class="barra">${barra}</div>${fondos}
+        <a href="#estrategia" class="enlace">Mi estrategia: ${d.estrategia ? `${pct(d.estrategia.peso_RV_base)} de renta variable base (manda ${esc(d.estrategia.limite_que_manda)})` : "configuración inicial"} · Cambiar</a>
         <span class="suave">Actualizado ${esc(d.generado.replace("T", " ").slice(0, 16))}</span></section></div>`;
 }
 
@@ -235,7 +252,7 @@ function vAprende() {
   const on = (n) => (reg === n ? "on" : "");
   return `${cabecera("Lo que aprende", `${a.dias} días de datos propios · aprende sin predecir`)}
     <div class="rejilla"><div style="display:flex;flex-direction:column;gap:14px">
-    <section class="tarjeta grafico"><div class="cabecera"><h2>Objetivo de renta variable</h2><span style="font:600 22px 'Space Grotesk';color:var(--azul)">${pct(d.objetivo_rv)}</span></div>
+    <section class="tarjeta grafico"><div class="cabecera"><h2>Objetivo de renta variable</h2><span style="font:600 22px 'Space Grotesk',Inter,sans-serif;color:var(--azul)">${pct(d.objetivo_rv)}</span></div>
       <svg viewBox="0 0 320 120" role="img" aria-label="Evolución del objetivo de renta variable dentro de su banda">${g1.banda}${g1.linea("w", "#1D4ED8", 3)}</svg>
       <span class="suave">Banda ${pct(d.limites_rv[0], 0)}–${pct(d.limites_rv[1], 0)}. Óptimo de hoy (media-CVaR): ${pct(d.w_opt)}.</span></section>
     <section class="tarjeta grafico"><h2>Valor frente a lo aportado</h2>
@@ -319,6 +336,51 @@ function vChat() {
     <form class="entrada" id="chatform"><input id="pregunta" type="text" placeholder="Escribe tu pregunta" autocomplete="off" aria-label="Pregunta"><button class="boton" style="flex:0 0 auto">Enviar</button></form>`;
 }
 
+function leerFormPerfil() {
+  const v = (id) => $(id) ? $(id).value : "";
+  return { ingresos: document.querySelector("[data-ing].on")?.dataset.ing || "estable",
+    objetivo: document.querySelector("[data-obj].on")?.dataset.obj || "crecer",
+    horizonte_anos: parseFloat(v("phor")) || 5, fecha_meta: v("pmeta"),
+    perdida_max: (parseFloat(v("pperd")) || 18.5) / 100,
+    gastos_mensuales: v("pgasto") === "" ? "" : parseFloat(v("pgasto")), colchon_externo: v("pcolchon") === "" ? "" : parseFloat(v("pcolchon")) };
+}
+function htmlResultado(p) {
+  const r = window.Estrategia.calcular(p, datos?.modelo, colchonMeses(p));
+  const base = datos?.modelo?.peso_RV_base ?? 0.3;
+  const cart = datos?.total || 0;
+  return `<div class="cabecera"><h2>Resultado</h2><span style="font:600 22px 'Space Grotesk',Inter,sans-serif;color:var(--azul)">${pct(r.peso_RV_base)} renta variable</span></div>
+    <div class="barra"><div style="width:${r.peso_RV_base * 100}%;background:${COLOR.RV}"></div><div style="width:${(1 - r.peso_RV_base) * r.reparto_conservador_RF * 100}%;background:${COLOR.RF}"></div><div style="width:${(1 - r.peso_RV_base) * (1 - r.reparto_conservador_RF) * 100}%;background:${COLOR.MON}"></div></div>
+    <div class="op"><span>Renta variable / renta fija corto / monetario</span><b>${pct(r.peso_RV_base, 0)} / ${pct((1 - r.peso_RV_base) * r.reparto_conservador_RF, 0)} / ${pct((1 - r.peso_RV_base) * (1 - r.reparto_conservador_RF), 0)}</b></div>
+    <div class="op"><span>El gestor podrá moverla entre</span><b>${pct(r.limites_RV[0], 0)} y ${pct(r.limites_RV[1], 0)}</b></div>
+    <div class="op"><span>Caída en el peor caso histórico</span><b>−${pct(r.caida_peor_caso)}${cart ? ` (≈ ${eur(r.caida_peor_caso * cart)})` : ""}</b></div>
+    <div class="op"><span>Probabilidad de acabar perdiendo a ${r.horizonte_anos.toLocaleString("es-ES", { maximumFractionDigits: 1 })} años</span><b>${pct(r.prob_perdida)}</b></div>
+    <div style="display:flex;flex-direction:column;gap:6px">${r.razones.map((t) => `<span class="suave">· ${esc(t)}</span>`).join("")}</div>
+    ${Math.abs(r.peso_RV_base - base) >= 0.005 ? `<span class="suave" style="color:var(--azul)">Ahora mismo la base es ${pct(base)}: al guardar, el objetivo se moverá hacia ${pct(r.peso_RV_base)} como mucho 10 puntos al mes, y puede saltar un aviso de rebalanceo.</span>` : `<span class="suave">Es la misma base que tienes ahora.</span>`}`;
+}
+function vEstrategia() {
+  if (!perfil) return `${cabecera("Mi estrategia")}<div class="tarjeta"><span class="suave">Cargando…</span></div>`;
+  const p = { ...PERFIL_DEF, ...perfil.obj };
+  const seg = (attr, val, ops) => `<div class="segmento" role="group">${ops.map(([k, t]) => `<button type="button" data-${attr}="${k}" class="${val === k ? "on" : ""}">${t}</button>`).join("")}</div>`;
+  const col = colchonMeses(p);
+  return `${cabecera("Mi estrategia", "Tu situación decide cuánto riesgo asume el gestor")}
+    <div class="rejilla"><section class="tarjeta formulario">
+      <label>Situación de tus ingresos</label>
+      ${seg("ing", p.ingresos, [["muy_buena", "Muy buena"], ["estable", "Estable"], ["ajustada", "Ajustada"], ["sin_ingresos", "Sin ingresos"]])}
+      <label>Objetivo</label>
+      ${seg("obj", p.objetivo, [["crecer", "Hacer crecer"], ["conservar", "Conservar"], ["meta", "Meta con fecha"]])}
+      ${p.objetivo === "meta" ? `<label for="pmeta">¿Para cuándo necesitas el dinero?</label><input id="pmeta" class="campo" type="month" value="${esc(p.fecha_meta)}">`
+        : `<label for="phor">Horizonte (años hasta que podrías necesitar el dinero)</label><input id="phor" class="campo" type="number" min="0.5" max="40" step="0.5" value="${p.horizonte_anos}">`}
+      <label for="pperd">Pérdida temporal máxima que aceptarías: <b id="pperdv">${Math.round(p.perdida_max * 1000) / 10} %</b></label>
+      <input id="pperd" type="range" min="5" max="50" step="0.5" value="${p.perdida_max * 100}" aria-describedby="pperdv">
+      <div class="fila"><div><label for="pgasto">Gastos al mes (€)</label><input id="pgasto" class="campo" type="number" min="0" step="10" placeholder="Del registro de gastos" value="${p.gastos_mensuales}"></div>
+        <div><label for="pcolchon">Colchón fuera de la app (€)</label><input id="pcolchon" class="campo" type="number" min="0" step="50" placeholder="0" value="${p.colchon_externo}"></div></div>
+      <span class="suave">Colchón de emergencia: ${col == null ? "indica tus gastos al mes o registra gastos para calcularlo" : `${col.toLocaleString("es-ES", { maximumFractionDigits: 1 })} meses de gastos (cuenta corriente + riesgo 0 + colchón externo)`}.</span>
+      <button class="boton" id="pguardar">Guardar mi estrategia</button>
+      ${perfil.sha ? "" : `<span class="suave">Aún no has guardado ningún perfil: el gestor usa la configuración inicial (30 % de renta variable).</span>`}
+    </section>
+    <section class="tarjeta" id="presultado">${htmlResultado(p)}</section></div>`;
+}
+
 function vAjustes(error) {
   const { repo, token } = conf();
   return `${cabecera("Ajustes")}
@@ -336,6 +398,10 @@ function vAjustes(error) {
     ${gastos ? `<section class="tarjeta"><h2>Etiquetas de gastos</h2><div class="etiquetas">${gastos.obj.etiquetas.map((e) => `<button class="etq" data-borra="${esc(e)}" aria-label="Borrar etiqueta ${esc(e)}">${esc(e)} ×</button>`).join("")}</div>
       <span class="suave">Toca una etiqueta para borrarla. Los movimientos que la tenían la pierden.</span>
       <div class="fila"><input id="ajetq" type="text" placeholder="Nueva etiqueta" autocomplete="off" aria-label="Nueva etiqueta"><button class="boton" id="ajetqok" style="flex:0 0 auto">Crear</button></div></section>` : ""}
+    ${datos ? `<section class="tarjeta"><h2>Punto de partida</h2>
+      <span class="suave">Lo aportado ahora: ${eur(datos.aportado)} · valor de los fondos: ${eur(datos.total)}. Si has cambiado a tus cantidades reales con "Editar valor", fija lo aportado en lo que de verdad has metido para que el resultado se cuente desde ahí.</span>
+      <div class="fila"><input id="aport" class="campo" type="number" inputmode="decimal" step="0.01" min="0" value="${datos.total.toFixed(2)}" aria-label="Lo aportado"><button class="boton" id="aportok" style="flex:0 0 auto">Fijar</button></div></section>` : ""}
+    <section class="tarjeta"><h2>Mi estrategia</h2><span class="suave">Tu situación de ingresos, horizonte y tolerancia deciden cuánto riesgo asume el gestor.</span><a class="boton sec" href="#estrategia">Abrir mi estrategia</a></section>
     <section class="tarjeta"><h2>Actualizar ahora</h2><span class="suave">Lanza el gestor fuera de su hora habitual (tarda uno o dos minutos).</span>
       <button class="boton sec" id="lanzar">Lanzar el gestor</button></section>`;
 }
@@ -356,10 +422,11 @@ async function mostrar() {
   }
   if (!cuentas) { try { await cargarCuentas(); } catch (e) { /* cuentas aún no disponibles */ } }
   if (ruta === "chat") cargarDocs().catch(() => {});
+  if (ruta === "estrategia" && !perfil) { try { await cargarPerfil(); } catch (e) { toast("No se pudo leer tu perfil"); } }
   pintar(ruta);
 }
 function pintar(ruta) {
-  const v = { cartera: vCartera, avisos: vAvisos, aportar: vAportar, aprende: vAprende, gastos: vGastos, chat: vChat }[ruta] || vCartera;
+  const v = { cartera: vCartera, avisos: vAvisos, aportar: vAportar, aprende: vAprende, gastos: vGastos, chat: vChat, estrategia: vEstrategia }[ruta] || vCartera;
   vista.innerHTML = v();
   enganchar(ruta);
 }
@@ -401,6 +468,22 @@ function enganchar(ruta) {
     });
   }
   if (ruta === "gastos" && gastos) engancharGastos();
+  if (ruta === "estrategia" && perfil) {
+    const recalc = () => { const p = leerFormPerfil(); $("pperdv").textContent = (Math.round(p.perdida_max * 1000) / 10).toLocaleString("es-ES") + " %"; $("presultado").innerHTML = htmlResultado(p); };
+    document.querySelectorAll("[data-ing]").forEach((b) => b.addEventListener("click", () => { document.querySelectorAll("[data-ing]").forEach((x) => x.classList.toggle("on", x === b)); recalc(); }));
+    document.querySelectorAll("[data-obj]").forEach((b) => b.addEventListener("click", () => { perfil.obj = { ...perfil.obj, ...leerFormPerfil(), objetivo: b.dataset.obj }; pintar("estrategia"); }));
+    ["phor", "pmeta", "pperd", "pgasto", "pcolchon"].forEach((id) => $(id) && $(id).addEventListener("input", recalc));
+    $("pguardar").addEventListener("click", async (ev) => {
+      const p = leerFormPerfil(); ev.target.disabled = true;
+      try {
+        const nuevo = { ...p, actualizado: new Date().toISOString() };
+        const r = await (await api("/contents/data/perfil.json", { method: "PUT", body: JSON.stringify({ message: "App: mi estrategia", content: textoAb64(JSON.stringify(nuevo, null, 1) + "\n"), ...(perfil.sha ? { sha: perfil.sha } : {}) }) })).json();
+        perfil = { obj: nuevo, sha: r.content.sha };
+        toast((await lanzarGestor()) ? "Estrategia guardada. El gestor la aplica en 1–2 minutos." : "Estrategia guardada. Se aplicará en la próxima ejecución.");
+        pintar("estrategia");
+      } catch (e) { toast(e.status === 409 ? "Tu perfil cambió en otro dispositivo: vuelve a abrir esta pantalla." : "No se pudo guardar: " + e.message); ev.target.disabled = false; }
+    });
+  }
   if (ruta === "chat") {
     const enviar = async (texto) => {
       if (!texto.trim()) return;
@@ -415,6 +498,13 @@ function enganchar(ruta) {
     $("chatform").addEventListener("submit", (ev) => { ev.preventDefault(); enviar($("pregunta").value); });
     document.querySelectorAll("[data-sug]").forEach((b) => b.addEventListener("click", () => enviar(b.dataset.sug)));
   }
+  if (ruta === "ajustes" && $("aportok")) $("aportok").addEventListener("click", async (ev) => {
+    const v = parseFloat($("aport").value); if (isNaN(v) || v < 0) return toast("Escribe un importe válido");
+    ev.target.disabled = true;
+    try { await anadirMovimiento(`${hoyISO()},fijar_aportado,,${v.toFixed(2)},,,pendiente,punto de partida (app)`);
+      toast((await lanzarGestor()) ? "Hecho. El gestor lo aplica en 1–2 minutos." : "Guardado. Se aplicará en la próxima ejecución."); }
+    catch (e) { toast("No se pudo guardar: " + e.message); ev.target.disabled = false; }
+  });
   if (ruta === "ajustes" && $("ajetqok")) $("ajetqok").addEventListener("click", async () => {
     try { if (await crearEtiqueta($("ajetq").value)) { vista.innerHTML = vAjustes(); enganchar("ajustes"); } } catch (e) { toast("No se pudo crear: " + e.message); }
   });

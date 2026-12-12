@@ -123,3 +123,6 @@ select, input[type=number].campo, input[type=search], input[type=date].campo { m
 @media (min-width: 900px) { .entrada { bottom: 0; } }
 .cuenta a { display: block; }
 .fila > div { display: flex; flex-direction: column; gap: 4px; }
+input[type=range] { width: 100%; accent-color: var(--azul); min-height: 44px; }
+input[type=month].campo { min-height: 44px; border: 1px solid var(--gris); border-radius: 10px; padding: 0 10px; font: 14px Inter, sans-serif; background: #FFF; width: 100%; }
+.segmento { flex-wrap: wrap; }

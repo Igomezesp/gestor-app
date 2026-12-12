@@ -1,6 +1,6 @@
 // Service worker: guarda la app para abrirla sin conexión. Los datos (API de GitHub) siempre van a la red.
-const CACHE = "gestor-v5";
-const ARCHIVOS = ["./", "index.html", "styles.css", "app.js", "chat.js", "manifest.webmanifest",
+const CACHE = "gestor-v6";
+const ARCHIVOS = ["./", "index.html", "styles.css", "app.js", "chat.js", "estrategia.js", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"];
 
 self.addEventListener("install", (e) => {
